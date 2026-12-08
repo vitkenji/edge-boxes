@@ -2,6 +2,7 @@ import os
 import cv2
 import numpy as np
 from box_scoring import find_boundary_groups, propagate_boundary_affinities, score_box
+from proposal_search import generate_sliding_windows
 
 
 def render_edge_map(edge_magnitude):
@@ -14,6 +15,42 @@ def render_group_map(group_map, num_groups):
     palette = rng.integers(30, 230, size=(num_groups + 1, 3), dtype=np.uint8)
     palette[0] = [255, 255, 255]
     return palette[group_map]
+
+
+def render_sliding_windows(img, sw_boxes, max_boxes=55, seed=42):
+    sw_vis = img.copy()
+    boxes = sorted(sw_boxes)
+    if not boxes:
+        return sw_vis
+
+    rng = np.random.default_rng(seed)
+    areas = np.array([(r1 - r0) * (c1 - c0) for r0, c0, r1, c1 in boxes], dtype=np.float64)
+    scale_edges = np.quantile(areas, [0.0, 0.25, 0.5, 0.75, 1.0])
+
+    sampled = []
+    per_bin = max(1, max_boxes // 4)
+    for i in range(4):
+        if i < 3:
+            idx = np.where((areas >= scale_edges[i]) & (areas < scale_edges[i + 1]))[0]
+        else:
+            idx = np.where((areas >= scale_edges[i]) & (areas <= scale_edges[i + 1]))[0]
+        if len(idx) == 0:
+            continue
+        ars = np.array([(boxes[j][3] - boxes[j][1]) / max(1.0, float(boxes[j][2] - boxes[j][0])) for j in idx])
+        order = idx[np.argsort(ars)]
+        k = min(per_bin, len(order))
+        strata = np.array_split(order, k)
+        for group in strata:
+            chosen = int(rng.choice(group))
+            sampled.append(boxes[chosen])
+
+    sampled = list(dict.fromkeys(sampled))
+    sampled.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
+
+    for r0, c0, r1, c1 in sampled:
+        cv2.rectangle(sw_vis, (c0, r0), (c1, r1), (210, 90, 20), 1)
+
+    return sw_vis
 
 
 def render_proposals(img, final_boxes):
@@ -61,30 +98,33 @@ def render_sample_box(
     return sample_vis, sample_score
 
 
-def save_and_show_grid(output_dir, img, edge_vis, group_vis, step3_vis, sample_vis, sample_score):
+def save_and_show_grid(output_dir, img, edge_vis, group_vis, step3_vis, sample_vis, sample_score, sw_vis=None):
     height, width = img.shape[:2]
-    empty_vis = np.full((height, width, 3), 245, dtype=np.uint8)
+    if sw_vis is None:
+        sw_boxes = generate_sliding_windows(height, width)
+        sw_vis = render_sliding_windows(img, sw_boxes)
 
-    export_panels = [img, edge_vis, group_vis, step3_vis, sample_vis]
+    export_panels = [img, edge_vis, group_vis, sw_vis, sample_vis, step3_vis]
     filenames = [
         "01_original.png",
         "02_step1_edges.png",
         "03_step2_groups.png",
-        "04_step3_proposals.png",
+        "04_step3_sliding_windows.png",
         f"05_sample_box_{sample_score:.3f}.png",
+        "06_step4_proposals.png",
     ]
     for fname, panel in zip(filenames, export_panels):
         cv2.imwrite(os.path.join(output_dir, fname), panel)
 
     scale = min(1500 / (width * 3), 850 / (height * 2), 1.0)
-    raw_panels = [img, edge_vis, group_vis, step3_vis, sample_vis, empty_vis]
+    raw_panels = [img, edge_vis, group_vis, sw_vis, sample_vis, step3_vis]
     titles = [
         "original",
         "step 1",
         "step 2",
         "step 3",
-        f"sample box ({sample_score:.3f})",
-        "",
+        "sample box",
+        "step 4",
     ]
 
     grid_panels = []
@@ -102,6 +142,6 @@ def save_and_show_grid(output_dir, img, edge_vis, group_vis, step3_vis, sample_v
     bottom_row = np.hstack(grid_panels[3:])
     combined_vis = np.vstack((top_row, bottom_row))
 
-    cv2.imshow("Edge Boxes", combined_vis)
+    cv2.imshow("", combined_vis)
     cv2.waitKey(0)
     cv2.destroyAllWindows()

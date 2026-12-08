@@ -11,21 +11,16 @@ def main():
     output_dir = "edge_boxes_output"
     os.makedirs(output_dir, exist_ok=True)
 
-    img = cv2.imread("../images/blackdog.jpg")
+    img = cv2.imread("../images/car.jpg")
 
     edge_magnitude, orimap = detect_sparse_edges(img, model_path="model.yml.gz", mag_threshold=0.1)
     height, width = edge_magnitude.shape
-    print(f"height:{height}")
-    print(f"width:{width}")
 
     group_map, clean_groups, edge_rows, edge_cols = build_edge_groups(
         edge_magnitude, orimap, mag_threshold=0.1, min_group_size=3)
     
-    # print(f"edge rows:{edge_rows}")
-    # print(f"edge cols:{edge_cols}")
-
     num_groups, mean_x, mean_y, mean_theta, group_mag, rep_r, rep_c = compute_group_properties(clean_groups, edge_magnitude, orimap)
-    
+       
     adj = compute_group_affinities(group_map, edge_rows, edge_cols, num_groups, mean_x, mean_y, mean_theta, aff_threshold=0.05)
 
     row_L, row_K, col_L, col_K = build_boundary_lookup(group_map)
@@ -52,7 +47,6 @@ def main():
     sample_vis, sample_score = render_sample_box( sample_box, group_map, row_L, row_K, col_L, col_K, adj, int_group_mag, int_edge_mag, rep_r, rep_c, group_mag,)
 
     save_and_show_grid(output_dir, img, edge_vis, group_vis, step3_vis, sample_vis, sample_score)
-
-
+    
 if __name__ == "__main__":
     main()
